@@ -202,7 +202,7 @@ done
 
 ## Шаг 7a2: Шаблон Session Log
 
-Записать журнал сессии: `MC-sessions/YYYY-MM-DD.md` (мигрированная инсталляция; немигрированная — `<governance-repo>/sessions/YYYY-MM-DD.md`):
+Записать журнал сессии: `<governance-repo>/sessions/YYYY-MM-DD.md`:
 
 ```markdown
 ---
