@@ -125,7 +125,6 @@ MEMORY_PF=$(echo "$PREFLIGHT_JSON" | jq -r '.memory // "unknown"')
 
 # --- Date helpers (cross-platform: macOS BSD date / Linux GNU date) ---
 if [[ "$(uname -s)" == "Darwin" ]]; then
-  WEEK_NUM=$(date -j -f "%Y-%m-%d" "$DATE" "+%V" 2>/dev/null)
   DOW_NUM=$(date -j -f "%Y-%m-%d" "$DATE" "+%u" 2>/dev/null)
   DAY_NUM=$(date -j -f "%Y-%m-%d" "$DATE" "+%-d" 2>/dev/null)
   MONTH_NUM=$(date -j -f "%Y-%m-%d" "$DATE" "+%-m" 2>/dev/null)
@@ -137,7 +136,6 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   YDAY_MNUM=$(date -j -v-1d -f "%Y-%m-%d" "$DATE" "+%-m" 2>/dev/null)
 else
   # GNU date (Linux / NixOS)
-  WEEK_NUM=$(date -d "$DATE" "+%V" 2>/dev/null)
   DOW_NUM=$(date -d "$DATE" "+%u" 2>/dev/null)
   DAY_NUM=$(date -d "$DATE" "+%-d" 2>/dev/null)
   MONTH_NUM=$(date -d "$DATE" "+%-m" 2>/dev/null)
@@ -147,6 +145,21 @@ else
   YDAY=$(date -d "$DATE - 1 day" "+%Y-%m-%d" 2>/dev/null)
   YDAY_NUM=$(date -d "$DATE - 1 day" "+%-d" 2>/dev/null)
   YDAY_MNUM=$(date -d "$DATE - 1 day" "+%-m" 2>/dev/null)
+fi
+
+# issue #1820: the week label comes from the WeekPlan whose week contains the day,
+# the ISO number only when no such plan exists (and the scaffold says so). The rule
+# lives in lib/week-label.sh, shared with day-open-pipeline.sh's week-closed guard.
+source "$TEMPLATE_SCRIPTS_DIR/lib/week-label.sh" || {
+    echo "FATAL: lib/week-label.sh not found next to $0 — промотированная копия устарела, обновите её вместе с шаблоном" >&2
+    exit 1
+}
+
+read -r WEEK_NUM WEEK_START WEEK_SOURCE <<< "$(resolve_week_label "$DATE")"
+WEEK_LABEL_NOTE=""
+if [ "$WEEK_SOURCE" = "iso" ] \
+  && ! ls "$IWE/${IWE_GOVERNANCE_REPO:-DS-strategy}/current"/WeekPlan\ W"${WEEK_NUM}"*.md >/dev/null 2>&1; then
+  WEEK_LABEL_NOTE="**Номер недели:** W${WEEK_NUM} по календарю ISO — план недели, в которую входит ${DATE}, не найден (ожидался файл \`current/WeekPlan W<номер> <дата первого дня недели>.md\`), поэтому разделы недели пусты."
 fi
 
 DOW_NAMES=("" "Понедельник" "Вторник" "Среда" "Четверг" "Пятница" "Суббота" "Воскресенье")
@@ -250,26 +263,20 @@ fi
 
 # --- Deterministic context extractors (WP-7 DAP: strategy + day-close) ---
 weekreport_day_close_section() {
-  local yday="$1" week_start week_num report gov
+  local yday="$1" week_start week_num week_source report="" gov name
   # Day Close writes the strategy day's summary to the paired WeekReport, not
   # to a DayPlan. Resolve its exact week so an older report cannot supply a
-  # same-looking day/month heading in a different year.
-  if [[ "$(uname -s)" == "Darwin" ]]; then
-    week_start=$(date -j -v-mon -f '%Y-%m-%d' "$yday" '+%Y-%m-%d' 2>/dev/null)
-    week_num=$(date -j -f '%Y-%m-%d' "$yday" '+%V' 2>/dev/null)
-  else
-    local weekday
-    weekday=$(date -d "$yday" '+%u' 2>/dev/null) || return 1
-    week_start=$(date -d "$yday -$((weekday - 1)) days" '+%Y-%m-%d' 2>/dev/null)
-    week_num=$(date -d "$yday" '+%V' 2>/dev/null)
-  fi
-  [[ "$week_start" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$week_num" =~ ^[0-9]{2}$ ]] || return 1
+  # same-looking day/month heading in a different year. The label is the one
+  # the DayPlan uses (issue #1820): the paired WeekPlan's, else ISO.
+  read -r week_num week_start week_source <<< "$(resolve_week_label "$yday")"
+  [[ "$week_start" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$week_num" =~ ^[0-9]+$ ]] || return 1
 
   gov="$IWE/${IWE_GOVERNANCE_REPO:-DS-strategy}"
-  local filename="WeekReport W$((10#$week_num)) $week_start.md"
-  report="$gov/current/$filename"
-  [ -f "$report" ] || report="$gov/archive/week-reports/$filename"
-  [ -f "$report" ] || return 1
+  for name in "WeekReport W${week_num} ${week_start}.md" "WeekReport W$((10#$week_num)) ${week_start}.md"; do
+    if [ -f "$gov/current/$name" ]; then report="$gov/current/$name"; break; fi
+    if [ -f "$gov/archive/week-reports/$name" ]; then report="$gov/archive/week-reports/$name"; break; fi
+  done
+  [ -n "$report" ] || return 1
 
   local short="${yday:8:2}.${yday:5:2}"
   local long="$((10#${yday:8:2})) ${MONTH_NAMES[$((10#${yday:5:2}))]} ${yday:0:4}"
@@ -855,6 +862,79 @@ sys.stdout.buffer.write((result + '\n').encode('utf-8'))
   fi
 }
 
+# --- Per-user role logs and the installation that owns them (issue #1677) ---
+# The role writers have no installation-level log variable: strategist.sh and
+# scheduler.sh set LOG_DIR="$HOME/logs/<role>", and the launchd/systemd units
+# point StandardOutPath at {{HOME_DIR}}/logs/<role>. The reader must look exactly
+# where they write, so $HOME/logs stays the location (and the fallback). It is,
+# however, shared by every installation of the same user: the day plan of a second
+# installation used to report the first one's logs as its own. The units the role
+# installers render carry IWE_WORKSPACE, which names the owning installation, so
+# the shared logs are read only when a unit of that role belongs to this
+# installation, or when no unit names any installation at all (hand-made or legacy
+# units, cron entries: the previous behaviour). ~/Library/LaunchAgents and
+# ~/.config/systemd/user are per-user by design (launchd and systemd --user load
+# agents only from there), so they stay under $HOME and are filtered by owner.
+USER_LOGS_DIR="$HOME/logs"
+
+# _unit_workspace FILE — IWE_WORKSPACE of a launchd plist or systemd unit, or empty.
+_unit_workspace() {
+  local file="$1" ws=""
+  case "$file" in
+    *.plist)
+      if command -v plutil >/dev/null 2>&1; then
+        ws=$(plutil -extract EnvironmentVariables.IWE_WORKSPACE raw "$file" 2>/dev/null || true)
+      fi
+      if [ -z "$ws" ]; then
+        ws=$(awk '/<key>IWE_WORKSPACE<\/key>/ { getline; if (match($0, /<string>[^<]*<\/string>/)) print substr($0, RSTART + 8, RLENGTH - 17); exit }' "$file" 2>/dev/null)
+      fi
+      ;;
+    *)
+      ws=$(sed -n 's/^Environment="\{0,1\}IWE_WORKSPACE=\([^"]*\)"\{0,1\}$/\1/p' "$file" 2>/dev/null | head -1)
+      ;;
+  esac
+  # An unrendered template placeholder names no installation.
+  case "$ws" in *'{{'*) ws="" ;; esac
+  printf '%s' "${ws%/}"
+}
+
+# _is_this_install DIR — DIR is this installation's root ($IWE), symlinks resolved.
+_is_this_install() {
+  local other="${1%/}" mine="${IWE%/}" other_real mine_real
+  [ -n "$other" ] || return 1
+  [ "$other" = "$mine" ] && return 0
+  other_real=$(cd "$other" 2>/dev/null && pwd -P) || return 1
+  mine_real=$(cd "$mine" 2>/dev/null && pwd -P) || return 1
+  [ "$other_real" = "$mine_real" ]
+}
+
+# role_log_dir ROLE — where ROLE's logs are read from; empty when every unit of
+# that role that names an installation names another one.
+role_log_dir() {
+  local role="$1" unit ws foreign=false
+  local units=()
+  case "$role" in
+    strategist)
+      units=("$HOME/Library/LaunchAgents"/com.strategist.*.plist
+             "$HOME/.config/systemd/user"/iwe-strategist-*.service) ;;
+    synchronizer)
+      units=("$HOME/Library/LaunchAgents/com.exocortex.scheduler.plist"
+             "$HOME/.config/systemd/user/iwe-exocortex-scheduler.service") ;;
+  esac
+  for unit in "${units[@]}"; do
+    [ -f "$unit" ] || continue
+    ws=$(_unit_workspace "$unit")
+    [ -n "$ws" ] || continue
+    if _is_this_install "$ws"; then
+      foreign=false
+      break
+    fi
+    foreign=true
+  done
+  [ "$foreign" = true ] && return 0
+  printf '%s/%s' "$USER_LOGS_DIR" "$role"
+}
+
 # --- Section: IWE overnight (traffic light) ---
 
 # issue #866: validate that a stat result is a non-negative integer before using
@@ -933,12 +1013,19 @@ render_iwe_status() {
   # green" symptom mirrored, with false positives instead of misses).
   if command -v launchctl &>/dev/null; then
     local plist_dir="$HOME/Library/LaunchAgents"
-    local agents_bad="" agents_checked=0
+    local agents_bad="" agents_checked=0 agents_foreign=0 plist_ws strategist_logs
+    strategist_logs=$(role_log_dir strategist)
     if [ -d "$plist_dir" ]; then
       for plist in "$plist_dir"/com.iwe.*.plist "$plist_dir"/com.strategist.*.plist \
                    "$plist_dir"/com.pulse.*.plist "$plist_dir"/com.aisystant.*.plist \
                    "$plist_dir"/com.exocortex.*.plist "$plist_dir"/com.extractor.*.plist; do
         [ -e "$plist" ] || continue
+        # issue #1677: an agent rendered for another installation is not ours to report.
+        plist_ws=$(_unit_workspace "$plist")
+        if [ -n "$plist_ws" ] && ! _is_this_install "$plist_ws"; then
+          agents_foreign=$((agents_foreign + 1))
+          continue
+        fi
         local agent
         agent=$(basename "$plist" .plist)
         agents_checked=$((agents_checked + 1))
@@ -967,7 +1054,7 @@ render_iwe_status() {
           # issue #866: a manual successful retry updates the per-scenario status
           # file; use its mtime when it is fresher than the agent's log.
           case "$agent" in
-            com.strategist.weekreview) status_file="$HOME/logs/strategist/week-review-last-status" ;;
+            com.strategist.weekreview) [ -n "$strategist_logs" ] && status_file="$strategist_logs/week-review-last-status" ;;
           esac
           if [ -n "$status_file" ] && [ -f "$status_file" ]; then
             status_mtime=$(stat -c %Y "$status_file" 2>/dev/null) ||
@@ -1002,7 +1089,9 @@ render_iwe_status() {
         fi
       done
     fi
-    if [ "$agents_checked" -eq 0 ]; then
+    if [ "$agents_checked" -eq 0 ] && [ "$agents_foreign" -gt 0 ]; then
+      echo "| LaunchAgents | ⚪ | plist в ~/Library/LaunchAgents ($agents_foreign) принадлежат другой установке — для этой планировщик не устанавливали |"
+    elif [ "$agents_checked" -eq 0 ]; then
       echo "| LaunchAgents | ⚪ | ни одного plist в ~/Library/LaunchAgents — планировщик здесь не устанавливали |"
     elif [ -z "$agents_bad" ]; then
       echo "| LaunchAgents | 🟢 | per-role агенты OK ($agents_checked) |"
@@ -1059,13 +1148,18 @@ render_iwe_status() {
   # Mode B — cron ran, report empty (all clean, no complaints) = normal 🟢
   # Mode C — unit loaded but cron has not fired yet (grace window until 06:30) = 🟡 pending
   local triage_file="$IWE/DS-agent-workspace/scheduler/feedback-triage/$DATE.md"
-  local watchdog_log="$HOME/logs/synchronizer/feedback-watchdog-$DATE.log"
+  # issue #1677: empty when the scheduler units belong to another installation —
+  # then its logs are absent for this one instead of being reported as ours.
+  local sync_logs watchdog_log="" scheduler_log="" last_watchdog_log=""
+  sync_logs=$(role_log_dir synchronizer)
+  [ -n "$sync_logs" ] && watchdog_log="$sync_logs/feedback-watchdog-$DATE.log"
   local feedback_triage_log="$IWE/${IWE_GOVERNANCE_REPO:-DS-strategy}/logs/feedback-triage.log"
   # issue #919: the log the scheduler really writes (roles/synchronizer/scripts/scheduler.sh
   # LOG_FILE) — the three names above are never produced on a real install.
-  local scheduler_log="$HOME/logs/synchronizer/scheduler-$DATE.log"
-  local last_watchdog_log
-  last_watchdog_log=$(ls -t "$HOME/logs/synchronizer/feedback-watchdog-"*.log 2>/dev/null | head -1 || echo "")
+  if [ -n "$sync_logs" ]; then
+    scheduler_log="$sync_logs/scheduler-$DATE.log"
+    last_watchdog_log=$(ls -t "$sync_logs/feedback-watchdog-"*.log 2>/dev/null | head -1 || echo "")
+  fi
   local last_feedback_triage_log
   last_feedback_triage_log=$(ls -t "$IWE/${IWE_GOVERNANCE_REPO:-DS-strategy}/logs/feedback-triage"*.log 2>/dev/null | head -1 || echo "")
   # issue #261: the old mask caught only legacy labels (iwe.scheduler etc.), which
@@ -1095,9 +1189,20 @@ render_iwe_status() {
   # issue #1060: scheduler.sh creates this log before dispatch and writes WARN/ALARM
   # on failed tasks, then still writes "dispatch completed". A concurrent healthy
   # strategist run is logged as SKIP, which is neutral but not proof of success.
-  local scheduler_log_health=absent
+  # issue #1707: a scenario the strategist switched off on purpose (no model
+  # gateway configured) logs "GAVE UP scenario: <name> (шлюз модели не настроен"
+  # every morning. That is a choice, not a failure: it gets its own neutral
+  # state and is left out of the failure match; any other GAVE UP stays red.
+  local scheduler_disabled_re='GAVE UP scenario: [^ ]+ \(шлюз модели не настроен'
+  local scheduler_log_health=absent scheduler_scenario_disabled=false
   if [ -f "$scheduler_log" ]; then
-    if grep -Eq '(^|[[:space:]])((WARN|ALARM|ERROR|FATAL):|(FAILED|GAVE UP) scenario:)' "$scheduler_log"; then
+    if grep -Eq "$scheduler_disabled_re" "$scheduler_log"; then
+      scheduler_scenario_disabled=true
+    fi
+    # Process substitution, not a pipe: under pipefail an early `grep -q` exit
+    # can SIGPIPE the producer and turn a real match into "no failure".
+    if grep -Eq '(^|[[:space:]])((WARN|ALARM|ERROR|FATAL):|(FAILED|GAVE UP) scenario:)' \
+         < <(grep -Ev "$scheduler_disabled_re" "$scheduler_log"); then
       scheduler_log_health=failed
     elif grep -Eq '(^|[[:space:]])SKIP:' "$scheduler_log"; then
       scheduler_log_health=deferred
@@ -1130,7 +1235,11 @@ render_iwe_status() {
        [ "$watchdog_health" = completed ] || [ "$triage_stdout_health" = completed ]; then
     # Mode B-1: at least one producer finished cleanly and no present producer
     # is failed, deferred or unverified.
-    echo "| Scheduler/триаж | 🟢 | отчёт или чистый запуск за $DATE подтверждён (Mode B норм) |"
+    if [ "$scheduler_scenario_disabled" = true ]; then
+      echo "| Scheduler/триаж | ⚪ | запуск за $DATE чистый; автоматический утренний план выключен (шлюз модели не настроен) — вручную: «открывай» |"
+    else
+      echo "| Scheduler/триаж | 🟢 | отчёт или чистый запуск за $DATE подтверждён (Mode B норм) |"
+    fi
   elif [ "$scheduler_state" = "not_deployed" ]; then
     # issue #347: the scheduler was never deployed here — no unit, no
     # crontab entry, not a single log in the whole history. This is not a failure but a non-installation:
@@ -1289,16 +1398,33 @@ INCEOF
     # become non-green, an available update never got there. The emoji
     # is now read from the first character of the actual output (✓ → 🟢, ⚠ → 🟡),
     # not guessed in advance.
-    local upd_output upd_emoji upd_status
-    upd_output=$(run_bounded "${ISSUE_SWEEP_TIMEOUT:-10}" bash -c \
-      "cd '$IWE/FMT-exocortex-template' && bash update.sh --check --fast 2>&1")
+    #
+    # issue #1821: the check has its own time box, UPDATE_CHECK_TIMEOUT seconds
+    # (default 60), instead of reusing ISSUE_SWEEP_TIMEOUT (10 s): on slow networks
+    # (WSL2) `update.sh --check --fast` takes 20-44 s, and the row was always
+    # "cannot determine". run_bounded does not report a timeout, so the command
+    # appends a marker after update.sh finishes; no marker means the time box was hit.
+    local upd_output upd_emoji upd_status upd_timeout upd_timed_out=""
+    upd_timeout="${UPDATE_CHECK_TIMEOUT:-60}"
+    case "$upd_timeout" in ''|*[!0-9]*|0) upd_timeout=60 ;; esac
+    upd_output=$(run_bounded "$upd_timeout" bash -c \
+      "cd '$IWE/FMT-exocortex-template' && bash update.sh --check --fast 2>&1; echo __IWE_UPDATE_CHECK_DONE__")
+    case "$upd_output" in
+        *__IWE_UPDATE_CHECK_DONE__*) ;;
+        *) upd_timed_out=1 ;;
+    esac
     # issue #1575: alternation, not a bracket expression -- under cron/launchd
     # (C locale) [✓⚠] is a set of bytes and also matches the "ℹ" info line.
     upd_status=$(printf '%s\n' "$upd_output" | grep -E '^(✓|⚠)' | head -1)
     case "$upd_status" in
         ✓*) upd_emoji="🟢" ;;
         ⚠*) upd_emoji="🟡" ;;
-        *) upd_emoji="🟡"; upd_status="${upd_status:-не удалось определить статус (тайм-аут или пустой вывод update.sh --check --fast)}" ;;
+        *) upd_emoji="🟡"
+           if [ -n "${upd_timed_out:-}" ]; then
+               upd_status="проверка обновления не уложилась в предел ${upd_timeout} с (update.sh --check --fast); чтобы ждать дольше, задайте UPDATE_CHECK_TIMEOUT=<секунды>"
+           else
+               upd_status="не удалось определить статус (пустой вывод или ошибка update.sh --check --fast)"
+           fi ;;
     esac
     echo "| Update IWE | $upd_emoji | ${upd_status} |"
   fi
@@ -1414,6 +1540,9 @@ render_fleeting_notes() {
 # --- Section: Gate metrics (WP-423 Phase 6.4) ---
 render_gate_metrics() {
   local script="$TEMPLATE_SCRIPTS_DIR/gate-metrics.sh"
+  # issue #1677: per-user on purpose — the gate-decision writers (the agent
+  # dispatcher, overnight-auditor.sh) and gate-metrics.sh's own default use this
+  # path and have no installation-level variable; the reader follows them.
   local log="${HOME}/.iwe/gate-decisions.jsonl"
   echo "<details>"
   echo "<summary><b>Gate-метрики</b></summary>"
@@ -1852,7 +1981,9 @@ Active WPs to include (из sweep + WeekPlan union): $SWEEP_WP_LIST
 **Утренние приоритеты (priorities.yaml):**
 ${MORNING_PRIORITIES:-  (не задано — обнови current/priorities.yaml)}
 
-**Стратегические приоритеты (из Strategy Session W${WEEK_NUM}):**
+${WEEK_LABEL_NOTE:+${WEEK_LABEL_NOTE}
+
+}**Стратегические приоритеты (из Strategy Session W${WEEK_NUM}):**
 ${STRATEGY_CONTEXT:-не найдены}
 
 **Обязательные ежедневные РП (mandatory_daily_wps):**
@@ -1948,7 +2079,9 @@ $WORLD_SECTION
 
 <details>
 <summary><b>Контекст недели (W$WEEK_NUM)</b></summary>
-
+${WEEK_LABEL_NOTE:+
+${WEEK_LABEL_NOTE}
+}
 <!-- PENDING: bottleneck-week — запустить /bottleneck-pick --target weekplan --layer intra --horizon week --depth 1 и вставить 4-6 строк ПЕРВОЙ подсекцией: SC-failing, Bottleneck, Class (Policy/Resource/Cognitive), Этап 1, Сигнал. Source: extensions/day-open.after.md:158-191 -->
 
 **Горлышко недели (SC-first, $DATE):** <!-- PENDING -->

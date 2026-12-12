@@ -61,17 +61,24 @@ expect "no semaphore: bare commit"    2 'git commit -m x'
 expect "no semaphore: -C commit"      2 'git -C DS-strategy commit -m x'
 expect "no semaphore: push"           2 'git push'
 expect "no semaphore: push after ;"   2 'git add x; git push'
+# The command word is case-insensitive: on macOS and Windows `GIT commit` runs the same git.
+expect "no semaphore: GIT commit"     2 'GIT commit -m x'
+expect "no semaphore: Git commit"     2 'Git commit -m x'
+expect "no semaphore: Git -C push"    2 'Git -C repo push'
 
 # === No semaphore, but the command is not commit/push → pass (the gate is not about this) ===
 expect "no semaphore: status"         0 'git -C repo status --short'
 expect "no semaphore: commit-tree"    0 'git commit-tree -m x'
 expect "no semaphore: non-git"        0 'ls -la'
 expect "no semaphore: echo mentions"  0 'echo "git commit"'
+expect "no semaphore: GIT status"     0 'GIT status --short'
+expect "no semaphore: echo mentions GIT" 0 'echo "GIT commit"'
 
 # === This session's semaphore is open (--wp) → pass ===
 open_semaphore
 expect "wp semaphore open: commit"    0 'git commit -m x'
 expect "wp semaphore open: -C push"   0 'git -C repo push'
+expect "wp semaphore open: GIT commit" 0 'GIT commit -m x'
 
 # === This session's semaphore is open, but without wp: and with an arbitrary housekeeping reason → still blocked (S-68) ===
 close_semaphore
@@ -80,7 +87,7 @@ expect "arbitrary housekeeping semaphore: commit" 2 'git commit -m x'
 close_semaphore
 
 # === Semaphore with one of the 4 allowed housekeeping reasons (day-open/day-close/week-close/month-close) → pass ===
-for reason in day-open day-close week-close month-close; do
+for reason in day-open day-close week-close month-close strategy-session; do
   open_allowed_housekeeping_semaphore "$reason"
   expect "allowed housekeeping ($reason): commit" 0 'git commit -m x'
   close_semaphore
@@ -89,6 +96,9 @@ done
 # === A similar but not exactly allowed reason (substring/prefix) → still blocked ===
 open_allowed_housekeeping_semaphore "day-open-extra"
 expect "near-miss housekeeping reason: commit" 2 'git commit -m x'
+close_semaphore
+open_allowed_housekeeping_semaphore "strategy-session-x"
+expect "near-miss strategy-session reason: commit" 2 'git commit -m x'
 close_semaphore
 
 # === Another session's semaphore (different harness_session_id) → not counted ===
