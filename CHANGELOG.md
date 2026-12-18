@@ -9,6 +9,13 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- [behavior] Qwen Code можно назначить проверяющим закрытия: `scripts/close_verify_fallback.py --verifier qwen` запускает новый `scripts/qwen-peer-adapter.sh` (plan-режим, текст только через stdin, таймаут 280 с, на WSL находит профиль Windows с настройками Qwen Code).
+  - Цель: 84 · Результат: служебное — закрытие сессии проверяет установленный Qwen Code, когда Codex, Kimi и Claude недоступны
+  - Как проверить: `printf 'Reply with exactly {"ok":true}' | bash scripts/qwen-peer-adapter.sh` — ответ `{"ok":true}`; `python3 -m py_compile scripts/close_verify_fallback.py` — код 0
+  - Как откатить: git revert этого коммита; адаптер и строка `qwen` в списке проверяющих удаляются, остальные проверяющие не меняются
+
 ## [0.43.2] — 2026-12-10
 
 ### Added

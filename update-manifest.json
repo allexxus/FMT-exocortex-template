@@ -897,7 +897,7 @@
     },
     {
       "path": ".claude/skills/run-protocol/SKILL.md",
-      "sha256": "50ac051cb2a119fb7f3adecd3e543e90575bc6fa736100f21a9e93d79a61a57a"
+      "sha256": "ec011614adba91fac83ed92df2d9a29ebe88697a636aabe22415f23b52ed75b5"
     },
     {
       "path": ".claude/skills/setup-wakatime/SKILL.md",
@@ -1085,7 +1085,7 @@
     },
     {
       "path": "CHANGELOG.md",
-      "sha256": "36a4401bb11aea0903c1be00f0abb4f9928e08f395f130c1d844136e749e11cc"
+      "sha256": "d3627d1ec6f3f086b25b8fbc561c9507f7e54d3a1190e1ab02e3e9b35e3ab43c"
     },
     {
       "path": "CLAUDE.md",
@@ -1325,7 +1325,7 @@
     },
     {
       "path": "docs/scripts-catalog.md",
-      "sha256": "432b9acd6ac08ac57b80d6bac7282a0850af7f14886faac432e34c6e514913fe"
+      "sha256": "b9d8c4d8502e116ede10b89ee721014ddbcc1c07c7d2f50cdd234e26d7935527"
     },
     {
       "path": "docs/skills-catalog.md",
@@ -2577,7 +2577,7 @@
     },
     {
       "path": "scripts/close_verify_fallback.py",
-      "sha256": "88cbaf21f4446db5af24619a693f698d30dbad266e91776f9f0cc3fcf164cdd1"
+      "sha256": "1070482445257558b10069633d7f19c8ce6569f65df0374aa61f85149e3d66da"
     },
     {
       "path": "scripts/codex-peer-adapter.sh",
@@ -3114,6 +3114,10 @@
     {
       "path": "scripts/promote-common.sh",
       "sha256": "f9f988c73feb7f60a6fe56d013e28e3990776e781ac0886bc2ec3e799fd221ca"
+    },
+    {
+      "path": "scripts/qwen-peer-adapter.sh",
+      "sha256": "9fce55deda664da6a9b52df4abed6f97e948d0489f98927e73a47749dd38b2bb"
     },
     {
       "path": "scripts/release-receipt.sh",

@@ -13,9 +13,9 @@ No text of the diff is sent: only the checklist, the list of changed file names,
 the summary and, when given, the card's remaining-work text.
 
 Usage:
-  python3 close_verify_fallback.py --verifier kimi|codex|claude|grok \\
+  python3 close_verify_fallback.py --verifier kimi|codex|claude|grok|qwen \\
       --checklist FILE --files FILE --summary FILE [--remaining FILE] \\
-      [--closer claude|kimi|codex|grok] [--timeout SECONDS]
+      [--closer claude|kimi|codex|grok|qwen] [--timeout SECONDS]
 
 Exit codes (every non-zero code is an honest refusal, never a pass):
   0   pass
@@ -45,7 +45,7 @@ EXIT_BAD_REPLY = 22
 EXIT_ACCESS_DENIED = 23
 EXIT_USAGE = 2
 
-VERIFIERS = ("kimi", "codex", "claude", "grok")
+VERIFIERS = ("kimi", "codex", "claude", "grok", "qwen")
 MAX_PROJECTION_BYTES = 60 * 1024
 DEFAULT_TIMEOUT_SEC = 300
 

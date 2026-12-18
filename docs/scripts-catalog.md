@@ -257,5 +257,11 @@
 | `server-calendar.sh` | `scripts/server-calendar.sh` | cross-platform replacement for mcp__ext-google-calendar in server-mode |
 | `server-news.sh` | `scripts/server-news.sh` | cross-platform replacement of WebSearch for server-mode |
 
-_Всего скриптов: 197_
+## Прочее
+
+| Скрипт | Путь | Что делает |
+|--------|------|------------|
+| `qwen-peer-adapter.sh` | `scripts/qwen-peer-adapter.sh` | Qwen Code CLI adapter for close-protocol verification |
+
+_Всего скриптов: 198_
 
